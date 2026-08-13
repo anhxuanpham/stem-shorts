@@ -24,7 +24,9 @@ A PR that only touches those is perfectly normal.
 ```bash
 git clone https://github.com/TUDONG05/stem-shorts && cd stem-shorts
 bash scripts/setup.sh
-bash scripts/check-hygiene.sh     # the checks CI runs
+bash scripts/check-manifests.sh   # plugin + marketplace fields
+bash scripts/check-hygiene.sh     # machine paths, secrets, committed media
+bash scripts/smoke-example.sh     # build the example, end to end
 ```
 
 Then follow [`examples/README.md`](examples/README.md) to build the bundled example. You need

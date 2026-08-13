@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  manifests:
+    name: Manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # jq-only checks, so the required fields are verified even if the Claude
+      # Code CLI cannot be installed on the runner.
+      - name: Check required fields
+        run: bash scripts/check-manifests.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Claude Code CLI
+        id: cli
+        continue-on-error: true
+        run: npm install -g @anthropic-ai/claude-code
+
+      # `claude plugin validate` inspects the marketplace manifest and stops
+      # there when it finds one, so the plugin manifest and the skill frontmatter
+      # go unchecked. Validating a copy without marketplace.json is what actually
+      # exercises them; running only the first command gives a false green.
+      - name: Validate manifests with the CLI
+        if: steps.cli.outcome == 'success'
+        run: |
+          claude plugin validate ./ --strict
+          copy="$(mktemp -d)"
+          cp -r .claude-plugin skills "$copy"/
+          rm -f "$copy/.claude-plugin/marketplace.json"
+          claude plugin validate "$copy" --strict
+
+      - name: Note when the CLI was unavailable
+        if: steps.cli.outcome != 'success'
+        run: echo "::warning::Claude Code CLI could not be installed; only the jq field checks ran."
+
+  render-smoke:
+    name: Render smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # Builds the bundled example with the shipped templates, then checks the
+      # outputs exist, are byte-identical across two runs, and that the formula
+      # SVGs keep the fill attribute that makes them visible on a dark canvas.
+      - name: Build the example
+        run: bash scripts/smoke-example.sh
+
+  hygiene:
+    name: Hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # Blocks the regressions that make a repository work only on its author's
+      # machine: hardcoded home paths, tracked secrets, committed media.
+      - name: Check for machine-specific paths and secrets
+        run: bash scripts/check-hygiene.sh

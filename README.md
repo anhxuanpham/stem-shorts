@@ -15,6 +15,7 @@ change, then a code block walked through line by line. Narration drives the timi
 *Frames from the bundled K-Means example: clustering plots computed from an actual dataset,
 annotated callouts, a quantization comparison — not illustrations of those ideas.*
 
+[![CI](https://github.com/TUDONG05/stem-shorts/actions/workflows/ci.yml/badge.svg)](https://github.com/TUDONG05/stem-shorts/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)
 ![Python](https://img.shields.io/badge/python-%3E%3D3.10-blue)
