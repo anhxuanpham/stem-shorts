@@ -53,8 +53,10 @@ non-zero exit code. This is the single most common source of bad output.
 
 ## Determinism
 
-The renderer must produce byte-identical images from the same spec and seed. No `Math.random`,
-no `Date.now`, no network calls at render time. Verify before opening a PR:
+The renderer must produce byte-identical images from the same spec and seed on the same
+machine. No `Math.random`, no `Date.now`, no network calls at render time. Across machines the
+bytes can differ slightly, since matplotlib and FreeType versions do — compare runs on one
+toolchain, not against a checked-in reference. Verify before opening a PR:
 
 ```bash
 $(bash scripts/find-python.sh) scripts/render_visuals.py

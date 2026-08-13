@@ -30,6 +30,14 @@ cp "$assets"/fonts/NotoSerif-*.ttf "$work/assets/fonts/"
 
 cd "$work"
 
+# The build directory is deliberately outside the repository, which a real video
+# project never is, so point the resolver at the clone's own environment when
+# one exists. Without this the test would only pass on machines whose system
+# interpreter happens to carry matplotlib.
+if [ -z "${STEM_SHORTS_PYTHON:-}" ] && [ -x "$repo_root/.venv/bin/python3" ]; then
+  export STEM_SHORTS_PYTHON="$repo_root/.venv/bin/python3"
+fi
+
 # --- visuals -----------------------------------------------------------------
 python_bin="$(bash scripts/find-python.sh)"
 echo "smoke: interpreter $python_bin"

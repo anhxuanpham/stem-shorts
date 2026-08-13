@@ -27,6 +27,11 @@ require() { # file, jq path, description
   fi
 }
 
+if ! command -v jq >/dev/null 2>&1; then
+  echo "check-manifests: jq is not installed; skipping (apt install jq / brew install jq)" >&2
+  exit 0
+fi
+
 for f in "$plugin" "$market"; do
   jq empty "$f" 2>/dev/null || { fail "$f is not valid JSON"; exit 1; }
 done

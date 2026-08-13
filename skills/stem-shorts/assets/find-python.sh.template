@@ -20,10 +20,16 @@ has_deps() {
   [ -x "$1" ] && "$1" -c 'import matplotlib, numpy' >/dev/null 2>&1
 }
 
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 candidates=()
 [ -n "${STEM_SHORTS_PYTHON:-}" ] && candidates+=("$STEM_SHORTS_PYTHON")
 [ -n "${CLAUDE_PLUGIN_DATA:-}" ] && candidates+=("$CLAUDE_PLUGIN_DATA/venv/bin/python3")
 candidates+=(".venv/bin/python3" "../../.venv/bin/python3")
+# Also look upward from this script rather than only from the working
+# directory, so the resolver still works when it is invoked from elsewhere.
+candidates+=("$here/../.venv/bin/python3" "$here/../../.venv/bin/python3"
+             "$here/../../../.venv/bin/python3")
 [ -n "${VIRTUAL_ENV:-}" ] && candidates+=("$VIRTUAL_ENV/bin/python3")
 candidates+=("$(command -v python3 2>/dev/null || true)")
 
@@ -39,8 +45,8 @@ cat >&2 <<'EOF'
 stem-shorts: no Python interpreter with matplotlib and numpy was found.
 
 Fix it with either:
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/setup.sh"   # creates a venv for the plugin
-  pip install matplotlib numpy                     # or install into your own env
+  pip install matplotlib numpy        # into whichever environment you use
+  bash scripts/setup.sh               # from a clone, to build an isolated one
 
 Then re-run. To point at a specific interpreter instead:
   export STEM_SHORTS_PYTHON=/path/to/python3
