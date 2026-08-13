@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Print the path of a Python interpreter that can run the visual renderer.
+#
+# The renderer needs matplotlib and numpy. Rather than assume a fixed location,
+# try the plausible interpreters in order and accept the first one that can
+# actually import both — a path that exists but lacks the libraries is useless.
+#
+# Order (first match wins):
+#   1. $STEM_SHORTS_PYTHON      explicit override, always respected
+#   2. $CLAUDE_PLUGIN_DATA/venv persistent venv created by the plugin's setup.sh
+#   3. ./.venv, ../../.venv     venv in this video project or the repo root
+#   4. $VIRTUAL_ENV             an already-activated venv
+#   5. python3                  system interpreter
+#
+# Exits non-zero with an actionable message when nothing works, so the npm
+# script fails loudly instead of rendering nothing.
+set -u
+
+has_deps() {
+  [ -x "$1" ] && "$1" -c 'import matplotlib, numpy' >/dev/null 2>&1
+}
+
+candidates=()
+[ -n "${STEM_SHORTS_PYTHON:-}" ] && candidates+=("$STEM_SHORTS_PYTHON")
+[ -n "${CLAUDE_PLUGIN_DATA:-}" ] && candidates+=("$CLAUDE_PLUGIN_DATA/venv/bin/python3")
+candidates+=(".venv/bin/python3" "../../.venv/bin/python3")
+[ -n "${VIRTUAL_ENV:-}" ] && candidates+=("$VIRTUAL_ENV/bin/python3")
+candidates+=("$(command -v python3 2>/dev/null || true)")
+
+for candidate in "${candidates[@]}"; do
+  [ -n "$candidate" ] || continue
+  if has_deps "$candidate"; then
+    printf '%s\n' "$candidate"
+    exit 0
+  fi
+done
+
+cat >&2 <<'EOF'
+stem-shorts: no Python interpreter with matplotlib and numpy was found.
+
+Fix it with either:
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/setup.sh"   # creates a venv for the plugin
+  pip install matplotlib numpy                     # or install into your own env
+
+Then re-run. To point at a specific interpreter instead:
+  export STEM_SHORTS_PYTHON=/path/to/python3
+EOF
+exit 1

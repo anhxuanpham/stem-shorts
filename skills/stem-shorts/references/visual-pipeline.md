@@ -2,12 +2,11 @@
 
 `scripts/render_visuals.py` (copied from the 3 `assets/visual_*.py.template` files) turns
 `visuals.spec.json` — **one entry per caption line** — into the images that line shows, all
-computed for real with numpy/scikit-learn, never hand-drawn CSS/SVG icons and never a
-per-*section* freeze. Run with the skills venv, not system python3 (scikit-learn/matplotlib
-live there):
+computed for real with numpy, never hand-drawn CSS/SVG icons and never a per-*section*
+freeze. Run through the interpreter resolver so it works on any machine:
 
 ```bash
-$HOME/.claude/skills/.venv/bin/python3 scripts/render_visuals.py
+$(bash scripts/find-python.sh) scripts/render_visuals.py
 ```
 
 This replaced a per-section design (`plots.spec.json`, one plot per section, up to 7 lines
@@ -165,9 +164,9 @@ byte-identical PNGs. This works because:
   the cached bytes
 
 ```bash
-$HOME/.claude/skills/.venv/bin/python3 scripts/render_visuals.py
+$(bash scripts/find-python.sh) scripts/render_visuals.py
 cp -r assets/visuals /tmp/visuals-run1
-$HOME/.claude/skills/.venv/bin/python3 scripts/render_visuals.py
+$(bash scripts/find-python.sh) scripts/render_visuals.py
 diff -rq assets/visuals /tmp/visuals-run1 && echo DETERMINISTIC
 ```
 

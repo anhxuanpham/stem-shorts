@@ -1,5 +1,5 @@
 ---
-name: tudv:knowledge-video
+name: stem-shorts
 description: >
   Tạo video giáo dục ngắn (TikTok/Reels/Shorts, 1080x1920) dựng trên HyperFrames — 2 chế độ:
   "compare" (so sánh/phân biệt 2 khái niệm hay bị nhầm, VD "Dev vs DevOps", "K-Means vs Fuzzy
@@ -29,14 +29,14 @@ plot thuật toán tính thật bằng Python, công thức LaTeX qua MathJax) �
 - **`single`**: giải thích 1 chủ đề duy nhất. Một thuật toán/chủ đề xuyên suốt, section đi sâu
   dần. Xem `references/single-mode.md`.
 
-**Scaffold check** (thư mục làm việc hiện tại, không phải `$HOME/.claude/skills`):
+**Scaffold check** (thư mục làm việc hiện tại, không phải thư mục cài plugin):
 
 1. Tìm `DESIGN.md` + thư mục `videos/` ở root project. Có cả hai → project đã theo template,
    dùng luôn `.env`/`DESIGN.md` hiện có, **không ghi đè**.
 2. Thiếu → bootstrap:
    ```bash
-   cp "$HOME/.claude/skills/tudv:knowledge-video/assets/DESIGN.md.template" ./DESIGN.md
-   cp "$HOME/.claude/skills/tudv:knowledge-video/assets/env.example" ./.env.example
+   cp "${CLAUDE_PLUGIN_ROOT}/skills/stem-shorts/assets/DESIGN.md.template" ./DESIGN.md
+   cp "${CLAUDE_PLUGIN_ROOT}/skills/stem-shorts/assets/env.example" ./.env.example
    mkdir -p videos
    ```
    Nếu chưa có `.env` ở root, copy `.env.example` → `.env`. VO sinh qua `edge-tts` CLI (miễn
@@ -91,8 +91,12 @@ mv <slug>/* <slug>/.[!.]* . 2>/dev/null; rmdir <slug>
 rm -f CLAUDE.md AGENTS.md   # trùng bản ở root, Claude Code đọc phân cấp từ cwd lên root
 ```
 
-Copy `assets/sync-channel.mjs` (nguyên văn, không sửa) vào `videos/<slug>/scripts/` — đọc
-`CHANNEL` từ `.env` chung ở root, ghi vào `#eyebrow` trong `index.html`. Copy 2 file font
+Copy 2 script sau (nguyên văn, không sửa) vào `videos/<slug>/scripts/`:
+
+- `assets/sync-channel.mjs` — đọc `CHANNEL` từ `.env` chung ở root, ghi vào `#eyebrow` trong
+  `index.html`.
+- `assets/find-python.sh.template` → `scripts/find-python.sh` (nhớ `chmod +x`) — dò
+  interpreter Python chạy được renderer. Copy 2 file font
 (`NotoSerif-Regular.ttf`, `NotoSerif-Bold.ttf` — lấy từ hệ thống hoặc từ một video khác trong
 cùng project đã có sẵn) vào `videos/<slug>/assets/fonts/`.
 
@@ -101,7 +105,7 @@ Thêm vào `videos/<slug>/package.json`:
 ```json
 "scripts": {
   "sync-channel": "node scripts/sync-channel.mjs",
-  "render-assets": "$HOME/.claude/skills/.venv/bin/python3 scripts/render_visuals.py && node scripts/render-math.mjs",
+  "render-assets": "$(bash scripts/find-python.sh) scripts/render_visuals.py && node scripts/render-math.mjs",
   "predev": "npm run sync-channel && npm run render-assets",
   "precheck": "npm run sync-channel && npm run render-assets",
   "prerender": "npm run sync-channel && npm run render-assets",
@@ -109,8 +113,15 @@ Thêm vào `videos/<slug>/package.json`:
 }
 ```
 
-`render-assets` **phải** dùng đường dẫn skills venv (`$HOME/.claude/skills/.venv/bin/python3`),
-không phải `python3` hệ thống — `scikit-learn` chỉ được cài trong venv đó.
+`render-assets` gọi `scripts/find-python.sh` thay vì `python3` cứng: script này thử lần lượt
+`$STEM_SHORTS_PYTHON` → venv của plugin (`$CLAUDE_PLUGIN_DATA/venv`) → `.venv` của project →
+`$VIRTUAL_ENV` → `python3` hệ thống, và chỉ nhận interpreter **import được `matplotlib` +
+`numpy`**. Không tìm thấy thì nó báo lỗi kèm cách sửa chứ không render ra rỗng.
+
+Renderer chỉ cần `matplotlib` + `numpy` (xem `requirements.txt`) — thuật toán K-Means và
+Fuzzy C-Means được viết tay trong `visual_algorithms.py` vì cần trạng thái sau *mỗi vòng lặp*,
+thứ mà bản thư viện không expose. Thiếu môi trường thì chạy:
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/setup.sh"`.
 
 ## Bước 3 — Sinh VO
 
@@ -259,3 +270,4 @@ xuất hiện trong `renders/` trước khi báo hoàn thành.
 - `assets/gemini_image.py.template` — sinh ảnh AI (chỉ cho dòng không tính được), có cache.
 - `assets/render-math.mjs.template` — pipeline sinh công thức.
 - `assets/generate-vo.mjs.template`, `assets/sync-channel.mjs` — script sinh VO / sync kênh.
+- `assets/find-python.sh.template` — dò interpreter Python chạy được renderer.

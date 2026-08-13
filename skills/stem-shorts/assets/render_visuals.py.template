@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-line visual renderer for tudv:knowledge-video (GlassBox house style).
+"""Per-line visual renderer for stem-shorts (GlassBox house style).
 
 Reads visuals.spec.json — one entry per caption line — and writes the images that line
 shows into assets/visuals/, plus visuals.manifest.json for the HTML build step.
@@ -10,8 +10,8 @@ renders nothing and holds whatever the previous line left on screen — capped b
 validator so a video can never sit on one picture the way the earlier per-section build
 did (14 lines / ~60s on a single frozen plot).
 
-Run with the skills venv (scikit-learn/numpy live there, not in system python3):
-  $HOME/.claude/skills/.venv/bin/python3 scripts/render_visuals.py
+Needs matplotlib and numpy. Run through the resolver so any working interpreter is found:
+  $(bash scripts/find-python.sh) scripts/render_visuals.py
 """
 import json
 import sys

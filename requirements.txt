@@ -1,0 +1,10 @@
+# Python dependencies for the visual renderer.
+#
+# The clustering algorithms are implemented by hand in visual_algorithms.py
+# (K-Means and Fuzzy C-Means both need per-iteration state that library
+# implementations do not expose), so there is no scikit-learn dependency.
+#
+# Ranges are wide on purpose: the renderer uses long-stable APIs and has been
+# run on matplotlib 3.10-3.11 with numpy 2.3-2.5.
+matplotlib>=3.8,<4
+numpy>=1.26,<3

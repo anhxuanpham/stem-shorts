@@ -1,4 +1,4 @@
-// Build-time formula renderer for tudv:knowledge-video (GlassBox house style).
+// Build-time formula renderer for stem-shorts (GlassBox house style).
 // Reads math.spec.json ({ id: "latex string" }), renders each with MathJax to a
 // self-contained SVG (no LaTeX distro, no system font dependency), writes assets/math/<id>.svg.
 //
