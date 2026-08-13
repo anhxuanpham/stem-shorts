@@ -28,6 +28,11 @@ visuals.manifest.json
 *.mp4
 *.wav
 
+# Working notes: design reports and phase plans for this repository's own
+# development. They are written for the maintainer, in Vietnamese, and name
+# unrelated private work — useful locally, not something to publish.
+plans/
+
 # Editor / OS
 .vscode/
 .DS_Store
