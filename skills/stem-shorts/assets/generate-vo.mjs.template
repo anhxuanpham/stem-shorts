@@ -1,0 +1,121 @@
+// edge-tts (free, no API key — Microsoft Edge neural voices) generation for this video's
+// narration. Shells out to the `edge-tts` CLI per caption line, downloads one mp3 per line to
+// assets/vo/, and writes assets/vo/durations.json (via ffprobe) so index.html timing can be
+// retimed to real audio length. See references/tts.md.
+//
+// TODO before running:
+// - Fill SECTIONS below with the confirmed script, grouped by section (matches the
+//   showSection()/showLine() structure in index.html) — but line output stays flat
+//   (line-1.mp3, line-2.mp3, ...) regardless of section grouping, so durations.json and the
+//   <audio> tags in index.html don't need to change shape.
+// - Use phonetic Vietnamese spelling for English/technical terms so edge-tts pronounces them
+//   correctly (e.g. "Dev" -> "Đép") — the on-screen caption in index.html keeps the real
+//   spelling; only this TTS input changes.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
+const REPO_ROOT = path.resolve(ROOT, "..", "..");
+
+function loadEnv() {
+  const envPath = path.join(REPO_ROOT, ".env");
+  if (!fs.existsSync(envPath)) return {};
+  const raw = fs.readFileSync(envPath, "utf8");
+  const env = {};
+  for (const line of raw.split("\n")) {
+    const m = line.trim().match(/^([A-Z_]+)=(.*)$/);
+    if (m) env[m[1]] = m[2].trim();
+  }
+  return env;
+}
+
+const { EDGE_TTS_VOICE, EDGE_TTS_RATE } = loadEnv();
+const VOICE_ID = EDGE_TTS_VOICE || "vi-VN-NamMinhNeural";
+const RATE = EDGE_TTS_RATE || "+20%";
+
+// TODO: replace with the confirmed script for this video, grouped into sections.
+const SECTIONS = [
+  {
+    id: "section-1",
+    lines: [
+      { id: "line-1", text: "TODO section 1 — line 1" },
+      { id: "line-2", text: "TODO section 1 — line 2" },
+    ],
+  },
+  {
+    id: "section-2",
+    lines: [
+      { id: "line-3", text: "TODO section 2 — line 1" },
+      { id: "line-4", text: "TODO section 2 — line 2" },
+    ],
+  },
+];
+const LINES = SECTIONS.flatMap((s) => s.lines);
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// edge-tts is an unofficial API and occasionally drops a request (NoAudioReceived) — retry a
+// few times before failing the whole run. Discovered necessary in production, not a
+// theoretical precaution — see references/tts.md.
+async function generateSpeech(text, outPath, attempt = 1) {
+  try {
+    await execFileAsync("edge-tts", [
+      "--voice",
+      VOICE_ID,
+      "--rate",
+      RATE,
+      "--text",
+      text,
+      "--write-media",
+      outPath,
+    ]);
+  } catch (err) {
+    if (attempt >= 3) throw err;
+    await sleep(1000 * attempt);
+    await generateSpeech(text, outPath, attempt + 1);
+  }
+}
+
+async function getDuration(filePath) {
+  const { stdout } = await execFileAsync("ffprobe", [
+    "-v",
+    "error",
+    "-show_entries",
+    "format=duration",
+    "-of",
+    "default=noprint_wrappers=1:nokey=1",
+    filePath,
+  ]);
+  return parseFloat(stdout.trim());
+}
+
+async function main() {
+  const outDir = path.join(ROOT, "assets", "vo");
+  fs.mkdirSync(outDir, { recursive: true });
+  const durations = {};
+
+  for (const line of LINES) {
+    const outPath = path.join(outDir, `${line.id}.mp3`);
+    process.stdout.write(`Generating ${line.id}: "${line.text}" ... `);
+    await generateSpeech(line.text, outPath);
+    const dur = await getDuration(outPath);
+    durations[line.id] = dur;
+    console.log(`${dur.toFixed(2)}s`);
+  }
+
+  fs.writeFileSync(
+    path.join(outDir, "durations.json"),
+    JSON.stringify(durations, null, 2),
+  );
+  console.log("Done. Durations written to assets/vo/durations.json");
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

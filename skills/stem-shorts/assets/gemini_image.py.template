@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Generate and cache the few illustrations that maths cannot draw.
+
+Only for caption lines about real-world *applications* ("phân khúc khách hàng",
+"ảnh y tế") — anything describing how an algorithm behaves must stay in
+render_visuals.py, computed for real. In this video that is 2 lines out of 43.
+
+Images are cached by `id` under assets/images/ and never regenerated once present, so
+repeat builds stay reproducible even though the model itself is not deterministic.
+Delete a cached file to deliberately reroll it.
+
+  python3 scripts/gemini_image.py [--force]
+"""
+import base64
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SPEC_PATH = ROOT / "visuals.spec.json"
+OUT_DIR = ROOT / "assets" / "images"
+ENV_PATH = Path.home() / ".claude" / "skills" / "ai-multimodal" / ".env"
+MODEL = "gemini-3.1-flash-image"
+
+# Prepended to every prompt so an AI frame sits in the same house style as the
+# matplotlib frames around it. Without this the AI images read as a different video.
+STYLE_PREFIX = (
+    "Deep slate-navy background (#0A0F1A). Only thin luminous sky-cyan (#5CC8FF) line strokes. "
+    "No text, no letters, no numbers, no watermark. Flat 2D vector illustration, "
+    "centered composition, generous negative space, square framing. "
+)
+
+
+def load_api_key():
+    if os.environ.get("GEMINI_API_KEY"):
+        return os.environ["GEMINI_API_KEY"]
+    if not ENV_PATH.exists():
+        raise SystemExit(f"no GEMINI_API_KEY in env and {ENV_PATH} not found")
+    for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == "GEMINI_API_KEY" and value.strip():
+            return value.strip()
+    raise SystemExit(f"GEMINI_API_KEY not set in {ENV_PATH}")
+
+
+def generate(prompt, api_key):
+    payload = {
+        "contents": [{"parts": [{"text": STYLE_PREFIX + prompt}]}],
+        "generationConfig": {"imageConfig": {"aspectRatio": "1:1"}},
+    }
+    req = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent?key={api_key}",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            body = json.load(resp)
+    except urllib.error.HTTPError as err:
+        raise SystemExit(f"Gemini image API {err.code}: {err.read().decode()[:400]}")
+
+    for part in body["candidates"][0]["content"]["parts"]:
+        inline = part.get("inlineData") or part.get("inline_data")
+        if inline:
+            return base64.b64decode(inline["data"])
+    raise SystemExit(f"no image in response: {json.dumps(body)[:400]}")
+
+
+def main():
+    force = "--force" in sys.argv
+    spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
+    wanted = [e for e in spec["lines"] if e.get("kind") == "image"]
+    if not wanted:
+        print("no image lines in spec — nothing to do")
+        return
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    api_key = load_api_key()
+    for entry in wanted:
+        dst = OUT_DIR / f"{entry['id']}.png"
+        if dst.exists() and not force:
+            print(f"cached  {entry['id']}")
+            continue
+        print(f"generating {entry['id']} (line {entry['line']}) ... ", end="", flush=True)
+        dst.write_bytes(generate(entry["prompt"], api_key))
+        print(f"{dst.stat().st_size / 1024:.0f} KB")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

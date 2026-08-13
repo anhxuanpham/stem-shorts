@@ -1,0 +1,64 @@
+// Build-time formula renderer for tudv:knowledge-video (GlassBox house style).
+// Reads math.spec.json ({ id: "latex string" }), renders each with MathJax to a
+// self-contained SVG (no LaTeX distro, no system font dependency), writes assets/math/<id>.svg.
+//
+// Run: node scripts/render-math.mjs
+//
+// IMPORTANT: MathJax's SVG output already carries fill="currentColor" stroke="currentColor"
+// on the root <g> — do NOT strip or rewrite the `fill` attribute. An earlier draft of this
+// script stripped it thinking it was a hardcoded color; that left the SVG with no fill at all,
+// which defaults to black and is invisible against the --bg:#000 canvas. Verified in Phase 1.
+
+import { mathjax } from "mathjax-full/js/mathjax.js";
+import { TeX } from "mathjax-full/js/input/tex.js";
+import { SVG } from "mathjax-full/js/output/svg.js";
+import { liteAdaptor } from "mathjax-full/js/adaptors/liteAdaptor.js";
+import { RegisterHTMLHandler } from "mathjax-full/js/handlers/html.js";
+import { AllPackages } from "mathjax-full/js/input/tex/AllPackages.js";
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const SPEC_PATH = join(ROOT, "math.spec.json");
+const OUT_DIR = join(ROOT, "assets", "math");
+
+const adaptor = liteAdaptor();
+RegisterHTMLHandler(adaptor);
+
+const tex = new TeX({ packages: AllPackages });
+const svg = new SVG({ fontCache: "none" });
+const html = mathjax.document("", { InputJax: tex, OutputJax: svg });
+
+// 840px is the formula zone's width (design-contract.md). If a formula's rendered width at
+// the target font-size would exceed this, warn — don't silently let it overflow the zone.
+const ZONE_WIDTH_PX = 840;
+const ASSUMED_FONT_SIZE_PX = 32; // matches the formula zone's intended type size
+
+function main() {
+  if (!existsSync(SPEC_PATH)) {
+    console.error(`missing ${SPEC_PATH}`);
+    process.exit(1);
+  }
+  const spec = JSON.parse(readFileSync(SPEC_PATH, "utf8"));
+  mkdirSync(OUT_DIR, { recursive: true });
+
+  for (const [id, latex] of Object.entries(spec)) {
+    const node = html.convert(latex, { display: true });
+    const outerHTML = adaptor.outerHTML(node);
+    const svgMatch = outerHTML.match(/<svg[\s\S]*?<\/svg>/);
+    if (!svgMatch) {
+      console.error(`${id}: MathJax produced no <svg> for "${latex}"`);
+      continue;
+    }
+    const svgOut = svgMatch[0];
+    writeFileSync(join(OUT_DIR, `${id}.svg`), svgOut, "utf8");
+
+    const widthEx = parseFloat((svgOut.match(/width="([\d.]+)ex"/) || [])[1] || "0");
+    const approxPx = widthEx * ASSUMED_FONT_SIZE_PX * 0.5; // 1ex ~= 0.5em at this font
+    const warn = approxPx > ZONE_WIDTH_PX ? "  ⚠ may overflow 840px zone — consider shortening" : "";
+    console.log(`${id}: width=${widthEx}ex (~${approxPx.toFixed(0)}px)${warn}`);
+  }
+}
+
+main();

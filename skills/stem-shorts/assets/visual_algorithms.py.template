@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Real computation behind every visual — no hand-drawn data anywhere.
+
+Split out from the drawing code so that adding a new *algorithm* and adding a new
+*visual kind* are separate edits. Everything here is seeded: same seed in, same
+numbers out. See references/visual-pipeline.md.
+
+TODO when adapting to a new video:
+- kmeans_states/fuzzy_cmeans_states are a working reference implementation for a
+  2-algorithm clustering compare — keep them if the new video is also about clustering,
+  otherwise replace with this video's own `<name>_states(X, ..., seed, max_states)`.
+- synthetic_image/tissue_image/quantize_colors/segment_intensity back the `quantize`/
+  `segment` visual kinds (real algorithm output on image data, for "real-world
+  application" lines) — see visual-pipeline.md § "quantize / segment — application
+  lines, computed not illustrated" for why this beats an AI-generated illustration.
+  Adapt or remove per-topic; the pattern (run the same *_states function on different
+  data) is the reusable part, not the specific images.
+"""
+import numpy as np
+
+
+def hex_to_rgb01(hexstr):
+    """'#E04B4B' -> (0.878, 0.294, 0.294)."""
+    hexstr = hexstr.lstrip("#")
+    return tuple(int(hexstr[i : i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def make_dataset(spec_dataset, rng):
+    """One shared dataset for every line — required for cross-line visual continuity.
+    When each line gets its own picture, a changing point cloud reads as a scene cut;
+    holding the same cloud is what lets 43 different visuals still feel like one video."""
+    kind = spec_dataset.get("kind", "blobs")
+    if kind != "blobs":
+        raise ValueError(f"unsupported dataset kind: {kind}")
+    centers = np.array(spec_dataset["centers"], dtype=float)
+    spread = spec_dataset.get("spread", 1.1)
+    n = spec_dataset.get("n", 150)
+    points = [rng.normal(loc=c, scale=spread, size=(n, 2)) for c in centers]
+    # Optional fixed extra points (e.g. a single outlier for a sensitivity demo) —
+    # appended after the generated blobs, not randomized, so positions are reproducible.
+    extra = spec_dataset.get("extra_points")
+    if extra:
+        points.append(np.array(extra, dtype=float))
+    X = np.concatenate(points, axis=0)
+    return X, len(centers)
+
+
+def kmeans_states(X, k, seed, max_states):
+    """Manual iterative K-Means (not sklearn) — captures a plottable state after every
+    iteration, which sklearn.cluster.KMeans does not expose mid-fit. Hard assignment."""
+    rng = np.random.default_rng(seed)
+    init_idx = rng.choice(len(X), size=k, replace=False)
+    centers = X[init_idx].copy()
+    states = []
+    prev_labels = None
+    for _ in range(max_states):
+        dists = np.linalg.norm(X[:, None, :] - centers[None, :, :], axis=2)
+        labels = dists.argmin(axis=1)
+        states.append({"labels": labels.copy(), "centers": centers.copy()})
+        if prev_labels is not None and np.array_equal(labels, prev_labels):
+            break
+        prev_labels = labels
+        for j in range(k):
+            members = X[labels == j]
+            if len(members) > 0:
+                centers[j] = members.mean(axis=0)
+    return states
+
+
+def fuzzy_cmeans_states(X, k, m, seed, max_states):
+    """Manual Fuzzy C-Means (no sklearn equivalent) — soft membership matrix U, shape (n, k).
+    Each row of U sums to 1 (verified property, not just visual).
+
+    Initializes U from distances to k random DATA POINTS, not a uniform-random Dirichlet
+    draw. A Dirichlet-random U's weighted-mean centers usually start near the global mean
+    of the whole dataset (most points ~50/50, all colors blending to grey) before diverging
+    over several iterations — mathematically valid, but it renders as a confusing "grey blob
+    suddenly splits in two" opening when crossfaded frame-by-frame. Verified bug, fixed
+    2026-07-31; don't reintroduce a uniform-random init here."""
+    rng = np.random.default_rng(seed)
+    n = len(X)
+    power = 2.0 / (m - 1.0)
+    init_idx = rng.choice(n, size=k, replace=False)
+    init_dists = np.fmax(
+        np.linalg.norm(X[:, None, :] - X[init_idx][None, :, :], axis=2), 1e-10
+    )
+    init_inv = init_dists ** (-power)
+    U = init_inv / init_inv.sum(axis=1, keepdims=True)
+
+    states = []
+    for _ in range(max_states):
+        um = U**m
+        centers = (um.T @ X) / um.sum(axis=0)[:, None]
+        states.append({"U": U.copy(), "centers": centers.copy()})
+        dists = np.fmax(
+            np.linalg.norm(X[:, None, :] - centers[None, :, :], axis=2), 1e-10
+        )
+        inv = dists ** (-power)
+        U_new = inv / inv.sum(axis=1, keepdims=True)
+        if np.allclose(U_new, U, atol=1e-4):
+            U = U_new
+            break
+        U = U_new
+    return states
+
+
+def raw_state():
+    """The dataset before any algorithm touches it — no labels, no centers.
+
+    Needed for lines that talk about the data itself ("cùng một tập dữ liệu") rather
+    than about a clustering of it."""
+    return {"raw": True}
+
+
+def find_point_by_membership(U, target):
+    """Index of the data point whose real membership row is closest to `target`.
+
+    `target` is either the literal string "most-ambiguous" (closest to a uniform split,
+    i.e. the point the algorithm is least sure about) or an explicit ratio like [0.7, 0.3].
+    Returns (index, actual_membership_row) so the caller labels the point with what the
+    math actually produced — never with the number the script wished for."""
+    if isinstance(target, str):
+        if target != "most-ambiguous":
+            raise ValueError(f"unknown membership target: {target}")
+        target_row = np.full(U.shape[1], 1.0 / U.shape[1])
+    else:
+        target_row = np.array(target, dtype=float)
+        if not np.isclose(target_row.sum(), 1.0):
+            raise ValueError(f"membership target must sum to 1, got {target_row.sum()}")
+    idx = int(np.abs(U - target_row).sum(axis=1).argmin())
+    return idx, U[idx]
+
+
+def find_outlier_index(X):
+    """Index of the point furthest from the dataset's centroid — the one a hard
+    assignment is most likely to drag a cluster center toward."""
+    return int(np.linalg.norm(X - X.mean(axis=0), axis=1).argmax())
+
+
+def synthetic_image(size, seed):
+    """A deterministic, self-contained colour image for the compression demo.
+
+    Built from a few smooth Gaussian colour fields rather than a photo: keeps the repo
+    free of image licensing, and keeps the render reproducible from the seed alone.
+    Returns an (size, size, 3) float array in 0..1."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:size, 0:size] / size
+    img = np.zeros((size, size, 3))
+    for _ in range(6):
+        cx, cy = rng.uniform(0.1, 0.9, size=2)
+        sigma = rng.uniform(0.15, 0.35)
+        colour = rng.uniform(0.15, 1.0, size=3)
+        field = np.exp(-(((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * sigma**2)))
+        img += field[:, :, None] * colour[None, None, :]
+    return np.clip(img / img.max(), 0.0, 1.0)
+
+
+def tissue_image(size, seed):
+    """A deterministic grayscale field with one genuinely blurred boundary.
+
+    Stands in for a medical slice: two regions whose intensities overlap across a soft
+    transition, which is exactly the situation a hard threshold gets wrong and a
+    membership degree describes correctly."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:size, 0:size] / size
+    lesion = np.exp(-(((xx - 0.42) ** 2 + (yy - 0.52) ** 2) / (2 * 0.19**2)))
+    tissue = 0.35 + 0.25 * np.exp(-(((xx - 0.7) ** 2 + (yy - 0.35) ** 2) / (2 * 0.4**2)))
+    img = tissue + 0.55 * lesion
+    img += rng.normal(0.0, 0.035, size=img.shape)
+    return np.clip((img - img.min()) / (img.max() - img.min()), 0.0, 1.0)
+
+
+def segment_intensity(img, k, m, seed):
+    """Segment an image by pixel intensity with both algorithms, for a side-by-side.
+
+    Runs the very same kmeans_states / fuzzy_cmeans_states used for the scatter plots,
+    just on an (n, 1) intensity matrix instead of (n, 2) coordinates — so the medical
+    example is the same maths the rest of the video already taught, not a new claim.
+    Returns (hard_labels, soft_membership) both reshaped to the image grid."""
+    X = img.reshape(-1, 1)
+    hard = kmeans_states(X, k, seed, 20)[-1]
+    soft = fuzzy_cmeans_states(X, k, m, seed, 20)[-1]
+    # Order both by cluster brightness so the two panels use the same colour for the
+    # same tissue — otherwise the comparison is meaningless.
+    hard_order = np.argsort(hard["centers"][:, 0])
+    soft_order = np.argsort(soft["centers"][:, 0])
+    hard_labels = np.argsort(hard_order)[hard["labels"]].reshape(img.shape)
+    soft_membership = soft["U"][:, soft_order][:, -1].reshape(img.shape)
+    return hard_labels, soft_membership
+
+
+def quantize_colors(img, k, seed, iterations=12):
+    """K-Means colour quantization — the real algorithm behind "nén ảnh bằng gom nhóm màu".
+
+    Runs the same manual K-Means as the scatter plots, but in 3-D RGB space over the
+    image's pixels instead of 2-D over data points. Returns the quantized image and the
+    k-colour palette it converged on."""
+    pixels = img.reshape(-1, 3)
+    rng = np.random.default_rng(seed)
+    centers = pixels[rng.choice(len(pixels), size=k, replace=False)].copy()
+    labels = np.zeros(len(pixels), dtype=int)
+    for _ in range(iterations):
+        dists = np.linalg.norm(pixels[:, None, :] - centers[None, :, :], axis=2)
+        new_labels = dists.argmin(axis=1)
+        if np.array_equal(new_labels, labels):
+            break
+        labels = new_labels
+        for j in range(k):
+            members = pixels[labels == j]
+            if len(members) > 0:
+                centers[j] = members.mean(axis=0)
+    return centers[labels].reshape(img.shape), centers

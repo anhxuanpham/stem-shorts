@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""Every visual kind, drawn on one shared canvas contract.
+
+All kinds use the same background, palette, figure size and (for data plots) the same
+axis limits, so that a new picture every caption line still reads as one continuous
+video rather than a slideshow of unrelated frames. See references/visual-pipeline.md
+for how to add a kind.
+"""
+import textwrap
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib import font_manager
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+
+from visual_algorithms import hex_to_rgb01
+
+# "Cool STEM" palette — deep slate-navy canvas, sky-cyan accent. The accent (ACCENT) is the
+# single highlight colour: section titles, formulas, centroids, callout chrome, card text.
+BG = "#0A0F1A"
+FG = "#E8EEF5"
+FG_DIM = "#6B7688"
+ACCENT = "#5CC8FF"
+PLOT_A = hex_to_rgb01("FFB454")
+PLOT_B = hex_to_rgb01("FF6E9C")
+# Third cluster colour, only for k>2 plots. Deliberately distinct from the accent — the accent
+# means "the thing being pointed at" (centroids, callout arrows, panel labels) everywhere else.
+PLOT_C = hex_to_rgb01("A8E05F")
+PALETTE = [PLOT_A, PLOT_B, PLOT_C]
+
+FONTS_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+_FONT_FAMILY = "DejaVu Serif"
+
+
+def init_fonts():
+    """Register the video's embedded Noto Serif with matplotlib.
+
+    Without this, matplotlib falls back to DejaVu Serif, which is missing most
+    Vietnamese tone marks (U+1EA0-1EF9) — labels would render with blank boxes for
+    exactly the characters this series needs most."""
+    global _FONT_FAMILY
+    for ttf in ("NotoSerif-Regular.ttf", "NotoSerif-Bold.ttf"):
+        path = FONTS_DIR / ttf
+        if path.exists():
+            font_manager.fontManager.addfont(str(path))
+    names = {f.name for f in font_manager.fontManager.ttflist}
+    if "Noto Serif" in names:
+        _FONT_FAMILY = "Noto Serif"
+    plt.rcParams["font.family"] = _FONT_FAMILY
+
+
+def missing_glyphs(text):
+    """Characters the embedded serif cannot draw, so a spec typo fails the build instead
+    of shipping a tofu box. Found the hard way: "→" (U+2192) is absent from Noto Serif and
+    rendered as ▯ in two callouts."""
+    path = FONTS_DIR / "NotoSerif-Regular.ttf"
+    if not path.exists():
+        return set()
+    charmap = font_manager.get_font(str(path)).get_charmap()
+    return {ch for ch in text if ch not in ("\n", " ") and ord(ch) not in charmap}
+
+
+def wrap(text, width):
+    """Wrap on words, honouring newlines the spec author put in deliberately."""
+    return "\n".join(
+        "\n".join(textwrap.wrap(para, width=width)) if para else ""
+        for para in text.split("\n")
+    )
+
+
+def point_colors(state, n_points):
+    """Raw data -> one neutral grey. Hard labels -> two flat colours. Soft membership ->
+    a blend per point.
+
+    The blend is what makes Fuzzy C-Means visually different from K-Means at all; if a
+    future algorithm returns none of these keys, it needs its own colour rule here."""
+    if state.get("raw"):
+        return np.tile(hex_to_rgb01(FG_DIM), (n_points, 1))
+    if "labels" in state:
+        return np.array([PALETTE[label % len(PALETTE)] for label in state["labels"]])
+    U = state["U"]
+    t = U[:, 1] if U.shape[1] > 1 else U[:, 0]
+    return np.array([tuple(a + (b - a) * ti for a, b in zip(PLOT_A, PLOT_B)) for ti in t])
+
+
+def colorize_scalar(values, top=None):
+    """Scalar map (0..1) -> RGB, black at 0 and the cluster colour at 1.
+
+    Black-based rather than a two-colour blend so a segmentation panel keeps the same
+    black canvas as every scatter frame — a full-bleed saturated fill reads as a
+    different video, which is what the first render of this looked like."""
+    top = np.array(top if top is not None else PLOT_B)
+    scaled = np.clip(values.astype(float), 0.0, 1.0)
+    return scaled[:, :, None] * top[None, None, :]
+
+
+def axis_limit(X):
+    """Shared limit for every data plot in a video — computed once from the shared
+    dataset so the cloud never appears to zoom between lines."""
+    return float(np.abs(X).max() * 1.3)
+
+
+def _new_fig(size_px):
+    fig = plt.figure(figsize=(size_px[0] / 200, size_px[1] / 200), dpi=200)
+    fig.patch.set_facecolor(BG)
+    return fig
+
+
+def _plot_axes(fig, rect, lim):
+    ax = fig.add_axes(rect)
+    ax.set_facecolor(BG)
+    ax.set_xlim(-lim, lim)
+    ax.set_ylim(-lim, lim)
+    ax.axis("off")
+    return ax
+
+
+def _save(fig, path):
+    fig.savefig(path, facecolor=BG)
+    plt.close(fig)
+
+
+def _scatter(ax, X, state, size=18, center_size=140):
+    ax.scatter(X[:, 0], X[:, 1], c=point_colors(state, len(X)), s=size, linewidths=0)
+    centers = state.get("centers")
+    if centers is not None:
+        ax.scatter(
+            centers[:, 0], centers[:, 1], c=ACCENT, s=center_size, marker="x", linewidths=3
+        )
+
+
+# --- kinds ------------------------------------------------------------------------
+
+
+def draw_plot(X, state, size_px, path, lim):
+    """A single algorithm state, full frame. The base kind everything else builds on."""
+    fig = _new_fig(size_px)
+    ax = _plot_axes(fig, [0, 0, 1, 1], lim)
+    _scatter(ax, X, state)
+    _save(fig, path)
+
+
+def _text_extent(text, fontsize, lim, size_px):
+    """Rough half-width/half-height of a text block in data units.
+
+    Matplotlib will not tell us this before a draw, and a wrong guess clips the label at
+    the frame edge — which is exactly how the first render lost "Tâm cụm / trung bình
+    cộng" off the left side. Ratios are deliberately generous."""
+    lines = text.split("\n")
+    px_per_pt = 200 / 72
+    half_w_px = max(len(line) for line in lines) * fontsize * px_per_pt * 0.30
+    half_h_px = len(lines) * fontsize * px_per_pt * 0.72
+    data_per_px = 2 * lim / size_px[0]
+    return half_w_px * data_per_px, half_h_px * data_per_px
+
+
+def _label_anchor(X, point, lim, half_w, half_h):
+    """Pick the emptiest direction to park a callout label in, then keep the whole text
+    block inside the frame — not just its anchor point."""
+    max_x = lim - half_w
+    max_y = lim - half_h
+    pad_x = half_w + lim * 0.05
+    pad_y = half_h + lim * 0.05
+
+    def clear_of_point(cand):
+        """The label's whole box must miss the circled point, not merely its anchor.
+        Clamping an anchor away from the frame edge can slide the text back over the very
+        point it is labelling — which is what happened to the outlier callout, whose
+        point sits near the top edge and left no room above it."""
+        return abs(cand[0] - point[0]) > pad_x or abs(cand[1] - point[1]) > pad_y
+
+    best, best_score = None, None
+    for radius in (lim * 0.62, lim * 0.85):
+        for angle in np.arange(0, 2 * np.pi, np.pi / 4):
+            cand = point + radius * np.array([np.cos(angle), np.sin(angle)])
+            cand = np.array(
+                [np.clip(cand[0], -max_x, max_x), np.clip(cand[1], -max_y, max_y)]
+            )
+            if not clear_of_point(cand):
+                continue
+            score = int((np.linalg.norm(X - cand, axis=1) < lim * 0.3).sum())
+            if best_score is None or score < best_score:
+                best, best_score = cand, score
+        if best is not None:
+            break
+    if best is None:
+        # Last resort: directly below the point, which always clears it vertically.
+        below = point[1] - pad_y - lim * 0.05
+        best = np.array([np.clip(point[0], -max_x, max_x), np.clip(below, -max_y, max_y)])
+    return best
+
+
+def draw_annotated(X, state, callout, size_px, path, lim):
+    """A plot with one point or region called out — the kind that lets a visual answer
+    one specific caption line instead of a whole section."""
+    fig = _new_fig(size_px)
+    ax = _plot_axes(fig, [0, 0, 1, 1], lim)
+    _scatter(ax, X, state)
+
+    idx = callout["index"]
+    point = X[idx]
+    ax.scatter([point[0]], [point[1]], s=340, facecolors="none", edgecolors=ACCENT, linewidths=3)
+    text = wrap(callout["text"], 22)
+    half_w, half_h = _text_extent(text, 26, lim, size_px)
+    anchor = _label_anchor(X, point, lim, half_w, half_h)
+    ax.annotate(
+        text,
+        xy=(point[0], point[1]),
+        xytext=(anchor[0], anchor[1]),
+        color=FG,
+        fontsize=26,
+        ha="center",
+        va="center",
+        arrowprops=dict(arrowstyle="-", color=ACCENT, linewidth=2, shrinkA=8, shrinkB=14),
+    )
+    _save(fig, path)
+
+
+def draw_split(left, right, size_px, path, lim):
+    """Two panels side by side, each with its own points and state. The workhorse for
+    every "A does this, B does that" summary line.
+
+    Both panels always share one axis limit: a per-panel limit would rescale them
+    independently and any difference the viewer sees could just be zoom."""
+    fig = _new_fig(size_px)
+    for rect, panel in (([0.03, 0.16, 0.44, 0.62], left), ([0.53, 0.16, 0.44, 0.62], right)):
+        ax = _plot_axes(fig, rect, lim)
+        _scatter(ax, panel["X"], panel["state"], size=11, center_size=90)
+        # Panel labels wrap: at 44% of the frame each, an unwrapped label runs into its
+        # neighbour and off the edge (the first render read "Dữ liệu tách bạchDữ liệu mờ
+        # ranh giớ").
+        ax.text(
+            0.5, 1.05, wrap(panel["label"], 15), transform=ax.transAxes,
+            color=ACCENT, fontsize=26, ha="center", va="bottom", linespacing=1.35,
+        )
+    _save(fig, path)
+
+
+def draw_bars(items, unit, size_px, path):
+    """Horizontal labelled bars for a quantitative comparison (speed, cost)."""
+    fig = _new_fig(size_px)
+    ax = fig.add_axes([0.1, 0.2, 0.8, 0.6])
+    ax.set_facecolor(BG)
+    labels = [it[0] for it in items]
+    values = [float(it[1]) for it in items]
+    colors = [PLOT_A, PLOT_B, ACCENT][: len(items)]
+    ypos = np.arange(len(items))[::-1]
+    ax.barh(ypos, values, color=colors, height=0.42)
+    for y, label, value in zip(ypos, labels, values):
+        ax.text(0, y + 0.36, label, color=FG, fontsize=30, ha="left", va="bottom")
+        ax.text(value, y, f"  ×{value:g}", color=FG, fontsize=28, ha="left", va="center")
+    ax.set_xlim(0, max(values) * 1.32)
+    ax.set_ylim(-0.7, len(items) - 0.2)
+    ax.axis("off")
+    if unit:
+        ax.text(0, -0.62, unit, color=FG_DIM, fontsize=24, ha="left", va="center")
+    _save(fig, path)
+
+
+def draw_flow(boxes, loop, size_px, path):
+    """Boxes and arrows for a procedure line ("lặp qua hai bước: ... rồi ...")."""
+    fig = _new_fig(size_px)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_facecolor(BG)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.axis("off")
+
+    # Box text wraps and the box grows to fit it — a fixed box height clipped the
+    # descenders off "Gán điểm vào tâm gần nhất" in the first render.
+    wrapped = [wrap(text, 20) for text in boxes]
+    n = len(boxes)
+    line_h = 0.075
+    box_heights = [max(2, t.count("\n") + 1) * line_h for t in wrapped]
+    gap = 0.11
+    total = sum(box_heights) + (n - 1) * gap
+    cursor = 0.5 + total / 2
+    centers_y, edges = [], []
+    for h in box_heights:
+        centers_y.append(cursor - h / 2)
+        edges.append((cursor, cursor - h))
+        cursor -= h + gap
+
+    box_left, box_width = 0.14, 0.58
+    for cy, (top_y, bot_y), text in zip(centers_y, edges, wrapped):
+        ax.add_patch(
+            FancyBboxPatch(
+                (box_left, bot_y), box_width, top_y - bot_y,
+                boxstyle="round,pad=0.012,rounding_size=0.03",
+                linewidth=2.5, edgecolor=ACCENT, facecolor=BG,
+            )
+        )
+        ax.text(
+            box_left + box_width / 2, cy, text,
+            color=FG, fontsize=26, ha="center", va="center", linespacing=1.4,
+        )
+
+    for i in range(n - 1):
+        ax.add_patch(
+            FancyArrowPatch(
+                (box_left + box_width / 2, edges[i][1]),
+                (box_left + box_width / 2, edges[i + 1][0]),
+                arrowstyle="-|>", mutation_scale=26, linewidth=2.5, color=ACCENT,
+            )
+        )
+    if loop:
+        # Feedback curve up the right-hand side. A "bar" connectionstyle draws a squared
+        # bracket that reads as a stray rectangle, not an arrow — use a plain arc.
+        ax.add_patch(
+            FancyArrowPatch(
+                (box_left + box_width, centers_y[-1]),
+                (box_left + box_width, centers_y[0]),
+                connectionstyle="arc3,rad=-0.55", arrowstyle="-|>",
+                mutation_scale=26, linewidth=2.5, color=ACCENT,
+            )
+        )
+    _save(fig, path)
+
+
+def draw_card(text, size_px, path):
+    """Large serif type on black — for a line that is a statement, not a data point."""
+    fig = _new_fig(size_px)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_facecolor(BG)
+    ax.axis("off")
+    ax.text(
+        0.5, 0.5, wrap(text, 18), color=ACCENT, fontsize=52,
+        ha="center", va="center", linespacing=1.5, transform=ax.transAxes,
+    )
+    _save(fig, path)
+
+
+def draw_image_pair(before, after, labels, size_px, path):
+    """Two raster images side by side — used for the colour-quantization demo, where the
+    'plot' is the algorithm's actual output on an image rather than a scatter."""
+    fig = _new_fig(size_px)
+    for rect, img, label in (
+        ([0.03, 0.24, 0.44, 0.46], before, labels[0]),
+        ([0.53, 0.24, 0.44, 0.46], after, labels[1]),
+    ):
+        ax = fig.add_axes(rect)
+        ax.set_facecolor(BG)
+        ax.imshow(np.clip(img, 0, 1), interpolation="nearest")
+        ax.axis("off")
+        ax.text(
+            0.5, -0.09, wrap(label, 16), transform=ax.transAxes,
+            color=ACCENT, fontsize=24, ha="center", va="top", linespacing=1.35,
+        )
+    _save(fig, path)
+
+
+def draw_external_image(src, size_px, path):
+    """Drop an externally generated (AI) image onto the same black canvas so it shares
+    the frame geometry of every other kind."""
+    fig = _new_fig(size_px)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_facecolor(BG)
+    ax.axis("off")
+    img = plt.imread(str(src))
+    ax.imshow(img)
+    _save(fig, path)

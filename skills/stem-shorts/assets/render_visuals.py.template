@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Per-line visual renderer for tudv:knowledge-video (GlassBox house style).
+
+Reads visuals.spec.json — one entry per caption line — and writes the images that line
+shows into assets/visuals/, plus visuals.manifest.json for the HTML build step.
+
+Each line's visual occupies exactly that line's time window. A kind with `states` spreads
+its frames across that window; every other kind is a single still. `kind: "continue"`
+renders nothing and holds whatever the previous line left on screen — capped by the
+validator so a video can never sit on one picture the way the earlier per-section build
+did (14 lines / ~60s on a single frozen plot).
+
+Run with the skills venv (scikit-learn/numpy live there, not in system python3):
+  $HOME/.claude/skills/.venv/bin/python3 scripts/render_visuals.py
+"""
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import visual_draw as vd
+from visual_algorithms import (
+    find_outlier_index,
+    find_point_by_membership,
+    fuzzy_cmeans_states,
+    kmeans_states,
+    make_dataset,
+    quantize_colors,
+    raw_state,
+    segment_intensity,
+    synthetic_image,
+    tissue_image,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+SPEC_PATH = ROOT / "visuals.spec.json"
+MATH_SPEC_PATH = ROOT / "math.spec.json"
+OUT_DIR = ROOT / "assets" / "visuals"
+IMAGE_CACHE = ROOT / "assets" / "images"
+
+MAX_CONSECUTIVE_CONTINUE = 2
+DATA_KINDS = {"plot", "annotated", "split"}
+KNOWN_KINDS = DATA_KINDS | {"bars", "flow", "card", "image", "quantize", "segment", "continue"}
+
+
+def spec_text(entry):
+    """Every string an entry will actually draw, for the glyph check."""
+    out = []
+    for key in ("text", "unit"):
+        if isinstance(entry.get(key), str):
+            out.append(entry[key])
+    out.extend(entry.get("boxes", []))
+    out.extend(entry.get("labels", []))
+    for side in ("left", "right"):
+        if isinstance(entry.get(side), dict) and "label" in entry[side]:
+            out.append(entry[side]["label"])
+    for item in entry.get("items", []):
+        out.append(str(item[0]))
+    callout = entry.get("callout")
+    if isinstance(callout, dict) and isinstance(callout.get("text"), str):
+        out.append(callout["text"])
+    return out
+
+
+def validate(spec, math_ids):
+    """Fail loudly before rendering anything — a spec error found here costs a second,
+    the same error found in a snapshot costs a full render."""
+    errors = []
+    count = spec["lineCount"]
+    entries = {e["line"]: e for e in spec["lines"]}
+
+    if len(entries) != len(spec["lines"]):
+        errors.append("duplicate `line` numbers in spec")
+    missing = [n for n in range(1, count + 1) if n not in entries]
+    if missing:
+        errors.append(f"lines with no visual entry: {missing}")
+    extra = [n for n in entries if n < 1 or n > count]
+    if extra:
+        errors.append(f"entries outside 1..{count}: {extra}")
+
+    run = 0
+    for n in range(1, count + 1):
+        entry = entries.get(n)
+        if entry is None:
+            continue
+        kind = entry.get("kind")
+        if kind not in KNOWN_KINDS:
+            errors.append(f"line {n}: unknown kind '{kind}' (known: {sorted(KNOWN_KINDS)})")
+        if kind == "continue":
+            if n == 1:
+                errors.append("line 1 cannot be `continue` — nothing on screen yet")
+            run += 1
+            if run > MAX_CONSECUTIVE_CONTINUE:
+                errors.append(
+                    f"line {n}: {run} consecutive `continue` lines "
+                    f"(max {MAX_CONSECUTIVE_CONTINUE}) — this is the stale-visual bug the "
+                    f"per-line rewrite exists to prevent; give this line its own picture"
+                )
+        else:
+            run = 0
+        if kind == "image" and not entry.get("prompt"):
+            errors.append(f"line {n}: kind 'image' needs a `prompt`")
+        formula = entry.get("formula")
+        if formula and formula not in math_ids:
+            errors.append(f"line {n}: formula '{formula}' not in math.spec.json")
+        for text in spec_text(entry):
+            bad = vd.missing_glyphs(text)
+            if bad:
+                errors.append(
+                    f"line {n}: characters the embedded serif cannot draw: "
+                    f"{sorted(bad)} in {text!r} — they render as ▯ boxes"
+                )
+
+    if errors:
+        raise SystemExit("visuals.spec.json invalid:\n  - " + "\n  - ".join(errors))
+    return entries
+
+
+def build_states(entry, datasets, seed):
+    """Resolve an entry's algorithm run to a list of drawable states (length 1 for a still)."""
+    algo = entry.get("algo")
+    X = datasets[entry.get("dataset", "shared")]
+    want = entry.get("states")
+    max_states = want if want else 24
+    if algo == "raw":
+        return [raw_state()]
+    if algo == "kmeans":
+        states = kmeans_states(X, entry.get("k", 2), seed, max_states)
+    elif algo == "fuzzy-cmeans":
+        states = fuzzy_cmeans_states(X, entry.get("k", 2), entry.get("m", 2.0), seed, max_states)
+    else:
+        raise SystemExit(f"unknown algo '{algo}' — add it in visual_algorithms.py")
+    return states if want else [states[-1]]
+
+
+def resolve_callout(entry, X, state, ref_state):
+    """Turn a declarative callout target into a concrete point index plus label text.
+
+    `ref_state` is normally the state being drawn, but a `callout.reference` lets a hard
+    K-Means frame pick its point using Fuzzy's membership matrix. That is what makes the
+    video's central claim visible: the very point K-Means paints as 100% one colour is the
+    one Fuzzy scores 68/32 — same point, two lines, two pictures.
+
+    Label text defaults to whatever the maths actually produced, not to the number the
+    script hoped for — if the closest point to a 70/30 split is really 68/32, it says so."""
+    callout = dict(entry["callout"])
+    target = callout.get("target")
+    U = ref_state.get("U")
+    if "index" in callout:
+        idx = int(callout["index"])
+    elif target == "outlier":
+        idx = find_outlier_index(X)
+    elif target == "centroid":
+        centers = state.get("centers", ref_state.get("centers"))
+        idx = int(np.linalg.norm(X - centers[0], axis=1).argmin())
+    else:
+        if U is None:
+            raise SystemExit(
+                "membership callout needs a soft-clustering state — either set this "
+                "line's algo to fuzzy-cmeans, or add callout.reference"
+            )
+        idx, _ = find_point_by_membership(U, target)
+    membership = U[idx] if U is not None else None
+
+    text = callout.get("text", "auto")
+    if text == "auto":
+        if membership is None:
+            raise SystemExit("callout text 'auto' needs a membership state")
+        pct = [round(float(v) * 100) for v in membership]
+        text = "  ·  ".join(f"{p}% {chr(65 + i)}" for i, p in enumerate(pct))
+    return idx, text
+
+
+def main():
+    spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
+    math_ids = set(json.loads(MATH_SPEC_PATH.read_text(encoding="utf-8")))
+    entries = validate(spec, math_ids)
+
+    seed = spec["seed"]
+    size = spec.get("size", 760)
+    scale = spec.get("scale", 2)
+    size_px = (size * scale, size * scale)
+
+    datasets = {"shared": make_dataset(spec["dataset"], np.random.default_rng(seed))[0]}
+    for name, ds in spec.get("datasets", {}).items():
+        datasets[name] = make_dataset(ds, np.random.default_rng(ds.get("seed", seed)))[0]
+
+    # One axis limit per dataset, so every line drawn on the shared cloud frames it
+    # identically and the cloud never appears to zoom between lines. A line that opts into
+    # its own dataset (an outlier demo, a different scenario) gets its own limit — folding
+    # a deliberate far-flung outlier into the shared limit would shrink the other 41 plots
+    # to accommodate one frame.
+    lims = {name: vd.axis_limit(X) for name, X in datasets.items()}
+
+    vd.init_fonts()
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    manifest = {"lineCount": spec["lineCount"], "lines": {}}
+    total_bytes = 0
+
+    for n in range(1, spec["lineCount"] + 1):
+        entry = entries[n]
+        kind = entry["kind"]
+        frames = []
+        stem = f"line-{n:02d}"
+
+        if kind == "continue":
+            pass
+        elif kind in DATA_KINDS:
+            dataset_name = entry.get("dataset", "shared")
+            X = datasets[dataset_name]
+            lim = lims[dataset_name]
+            if kind == "split":
+                panels = []
+                for side in ("left", "right"):
+                    panel = {**entry[side]}
+                    panel.setdefault("dataset", dataset_name)
+                    panels.append({
+                        "X": datasets[panel["dataset"]],
+                        "state": build_states(panel, datasets, seed)[-1],
+                        "label": panel["label"],
+                    })
+                # Shared limit across both panels — see draw_split.
+                panel_lim = max(lims[p.get("dataset", dataset_name)]
+                                for p in (entry["left"], entry["right"]))
+                path = OUT_DIR / f"{stem}.png"
+                vd.draw_split(panels[0], panels[1], size_px, path, panel_lim)
+                frames.append(path.name)
+            else:
+                states = build_states(entry, datasets, seed)
+                for i, state in enumerate(states):
+                    path = OUT_DIR / (f"{stem}.png" if len(states) == 1 else f"{stem}-f{i:02d}.png")
+                    if kind == "annotated":
+                        ref = entry["callout"].get("reference")
+                        ref_state = (
+                            build_states({**ref, "dataset": entry.get("dataset", "shared")},
+                                         datasets, seed)[-1]
+                            if ref else state
+                        )
+                        idx, text = resolve_callout(entry, X, state, ref_state)
+                        vd.draw_annotated(X, state, {"index": idx, "text": text}, size_px, path, lim)
+                    else:
+                        vd.draw_plot(X, state, size_px, path, lim)
+                    frames.append(path.name)
+        elif kind == "bars":
+            path = OUT_DIR / f"{stem}.png"
+            vd.draw_bars(entry["items"], entry.get("unit", ""), size_px, path)
+            frames.append(path.name)
+        elif kind == "flow":
+            path = OUT_DIR / f"{stem}.png"
+            vd.draw_flow(entry["boxes"], entry.get("loop", False), size_px, path)
+            frames.append(path.name)
+        elif kind == "card":
+            path = OUT_DIR / f"{stem}.png"
+            vd.draw_card(entry["text"], size_px, path)
+            frames.append(path.name)
+        elif kind == "quantize":
+            img = synthetic_image(entry.get("imageSize", 96), seed)
+            quant, _palette = quantize_colors(img, entry.get("k", 6), seed)
+            path = OUT_DIR / f"{stem}.png"
+            vd.draw_image_pair(
+                img, quant, entry.get("labels", ["Gốc", "Sau khi gom màu"]), size_px, path
+            )
+            frames.append(path.name)
+        elif kind == "segment":
+            img = tissue_image(entry.get("imageSize", 110), seed)
+            hard, soft = segment_intensity(img, entry.get("k", 2), entry.get("m", 2.0), seed)
+            path = OUT_DIR / f"{stem}.png"
+            vd.draw_image_pair(
+                vd.colorize_scalar(hard), vd.colorize_scalar(soft),
+                entry.get("labels", ["Ngưỡng cứng", "Độ thuộc mờ"]), size_px, path,
+            )
+            frames.append(path.name)
+        elif kind == "image":
+            src = IMAGE_CACHE / f"{entry['id']}.png"
+            if not src.exists():
+                raise SystemExit(
+                    f"line {n}: missing generated image {src}\n"
+                    f"  run: python3 scripts/gemini_image.py   (generates + caches AI images)"
+                )
+            path = OUT_DIR / f"{stem}.png"
+            vd.draw_external_image(src, size_px, path)
+            frames.append(path.name)
+
+        for name in frames:
+            total_bytes += (OUT_DIR / name).stat().st_size
+        manifest["lines"][str(n)] = {
+            "kind": kind,
+            "frames": frames,
+            "formula": entry.get("formula"),
+        }
+        print(f"line {n:>2}: {kind:<10} {len(frames)} frame(s)")
+
+    (ROOT / "visuals.manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    held = sum(1 for v in manifest["lines"].values() if not v["frames"])
+    print(
+        f"\n{spec['lineCount']} lines · {spec['lineCount'] - held} with their own visual · "
+        f"{held} holding · {total_bytes / 1024:.0f} KB"
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())
