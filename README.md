@@ -2,9 +2,14 @@
 
 Vertical STEM explainer videos, built from a spec instead of generated animation code.
 
+<img src="docs/preview/demo.gif" alt="Eight seconds of a rendered explainer" width="320">
+
+*Eight seconds from an HTTP explainer built with this plugin: a sequence diagram, a section
+change, then a code block walked through line by line. Narration drives the timing.*
+
 ![Frames rendered by the pipeline](docs/preview/contact-sheet.jpg)
 
-*Real frames from the bundled example: clustering plots computed from an actual dataset,
+*Frames from the bundled K-Means example: clustering plots computed from an actual dataset,
 annotated callouts, a quantization comparison — not illustrations of those ideas.*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -126,8 +131,9 @@ output, so the bump waits for a real test.
   for another engine.
 - **Rendering is not fast.** A three-minute video means dozens of computed frames plus a
   headless video render. Expect minutes, not seconds.
-- **No published demo reel yet.** The preview above is rendered straight from the bundled
-  example, so what you see is what the pipeline produces.
+- **The demo clips above are the whole showcase.** Both come straight out of this pipeline,
+  unedited, rather than from a reel assembled to flatter it — but there is no public channel
+  to browse yet.
 
 ## Contributing
 
