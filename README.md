@@ -7,6 +7,9 @@ Vertical STEM explainer videos, built from a spec instead of generated animation
 *Eight seconds from an HTTP explainer built with this plugin: a sequence diagram, a section
 change, then a code block walked through line by line. Narration drives the timing.*
 
+▶ **Watch a finished one:** [What is a convolutional neural network?](https://youtube.com/shorts/jKl4ek4lXX0)
+— a full explainer published to YouTube Shorts, built with this pipeline.
+
 ![Frames rendered by the pipeline](docs/preview/contact-sheet.jpg)
 
 *Frames from the bundled K-Means example: clustering plots computed from an actual dataset,
@@ -131,9 +134,9 @@ output, so the bump waits for a real test.
   for another engine.
 - **Rendering is not fast.** A three-minute video means dozens of computed frames plus a
   headless video render. Expect minutes, not seconds.
-- **The demo clips above are the whole showcase.** Both come straight out of this pipeline,
-  unedited, rather than from a reel assembled to flatter it — but there is no public channel
-  to browse yet.
+- **The showcase is small.** One published Short and the clips above, all unedited output
+  rather than a reel assembled to flatter the tool. Judge it on the bundled example, which
+  you can rebuild yourself.
 
 ## Contributing
 
