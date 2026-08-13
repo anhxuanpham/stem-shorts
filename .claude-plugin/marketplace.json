@@ -1,8 +1,7 @@
 {
   "name": "stem-shorts",
   "owner": {
-    "name": "tudong05",
-    "email": "khactu731@gmail.com"
+    "name": "tudong05"
   },
   "description": "Vertical STEM explainer videos built from a validated spec instead of generated animation code.",
   "plugins": [
@@ -13,7 +12,14 @@
       "version": "0.1.0",
       "license": "MIT",
       "category": "content-creation",
-      "tags": ["video", "education", "stem", "shorts", "tts"]
+      "tags": [
+        "video",
+        "education",
+        "stem",
+        "shorts",
+        "tts"
+      ],
+      "repository": "https://github.com/TUDONG05/stem-shorts"
     }
   ]
 }

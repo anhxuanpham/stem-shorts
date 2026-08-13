@@ -5,8 +5,7 @@
   "version": "0.1.0",
   "description": "Build vertical 1080x1920 STEM explainer videos from a validated spec: real computed plots, LaTeX formulas via MathJax, and free TTS voiceover timed to the actual audio length.",
   "author": {
-    "name": "tudong05",
-    "email": "khactu731@gmail.com"
+    "name": "tudong05"
   },
   "license": "MIT",
   "keywords": [
@@ -20,5 +19,7 @@
     "tts",
     "mathjax",
     "matplotlib"
-  ]
+  ],
+  "repository": "https://github.com/TUDONG05/stem-shorts",
+  "homepage": "https://github.com/TUDONG05/stem-shorts"
 }
