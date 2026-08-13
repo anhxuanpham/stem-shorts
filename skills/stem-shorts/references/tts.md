@@ -1,14 +1,13 @@
 # TTS — reference for generate-vo.mjs
 
-edge-tts (Microsoft Edge neural TTS via CLI), free, no API key, no cost. Replaced MiniMax
-(via `ai-multimodal`) after the first video hit its `1008 insufficient balance` error —
-decision recorded in
-`plans/reports/free-tts-fallback-260731-1632-edge-tts-decision-report.md`. edge-tts is the
-engine going forward, not a one-off fallback.
+edge-tts (Microsoft Edge neural TTS via CLI), free, no API key, no cost. It replaced a paid
+TTS API that ran out of credit mid-project, and is the engine going forward, not a one-off
+fallback.
 
-## Why edge-tts, not MiniMax
+## Why edge-tts
 
-Already installed (`~/.local/bin/edge-tts` v7.2.8), needs no API key, costs nothing. It's
+Install with `pip install edge-tts` (developed against v7.2.8). Needs no API key, costs
+nothing, and the CLI is on `PATH` as `edge-tts`. It's
 an unofficial reverse-engineered API with no SLA — acceptable for this series, but it
 occasionally drops a request (`NoAudioReceived`); `generate-vo.mjs.template` retries each
 line up to 3 times with a short backoff before failing the whole run. This retry was

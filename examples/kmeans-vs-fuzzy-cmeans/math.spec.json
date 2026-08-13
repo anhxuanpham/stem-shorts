@@ -1,0 +1,6 @@
+{
+  "kmeans-J": "J = \\sum_{j=1}^{k} \\sum_{x_i \\in C_j} \\lVert x_i - c_j \\rVert^2",
+  "kmeans-argmin": "c(x_i) = \\arg\\min_{j} \\lVert x_i - c_j \\rVert^2",
+  "fuzzy-J": "J_m = \\sum_{i=1}^{n} \\sum_{j=1}^{k} u_{ij}^{m} \\lVert x_i - c_j \\rVert^2",
+  "fuzzy-constraint": "\\sum_{j=1}^{k} u_{ij} = 1, \\qquad u_{ij} \\in [0, 1]"
+}

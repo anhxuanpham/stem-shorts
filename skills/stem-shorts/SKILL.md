@@ -96,9 +96,13 @@ Copy 2 script sau (nguyên văn, không sửa) vào `videos/<slug>/scripts/`:
 - `assets/sync-channel.mjs` — đọc `CHANNEL` từ `.env` chung ở root, ghi vào `#eyebrow` trong
   `index.html`.
 - `assets/find-python.sh.template` → `scripts/find-python.sh` (nhớ `chmod +x`) — dò
-  interpreter Python chạy được renderer. Copy 2 file font
-(`NotoSerif-Regular.ttf`, `NotoSerif-Bold.ttf` — lấy từ hệ thống hoặc từ một video khác trong
-cùng project đã có sẵn) vào `videos/<slug>/assets/fonts/`.
+  interpreter Python chạy được renderer. Copy 2 file font đi kèm plugin vào `videos/<slug>/assets/fonts/` — **không** lấy từ font hệ
+thống (thiếu glyph tiếng Việt là hỏng ngầm, chỉ lộ ra khi nhìn ảnh render):
+
+```bash
+mkdir -p assets/fonts
+cp "${CLAUDE_PLUGIN_ROOT}"/skills/stem-shorts/assets/fonts/NotoSerif-{Regular,Bold}.ttf assets/fonts/
+```
 
 Thêm vào `videos/<slug>/package.json`:
 
